@@ -56,7 +56,7 @@ h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:ins
 <script>
 (async () => {
   const $ = s => document.querySelector(s), say = t => { $('#l').hidden = false; $('#f').hidden = true; $('#m').textContent = t; $('#b').style.display = 'none'; };
-  const WORD = {"n":600000,"salt":"Hdof1Ca3W6f7W67V6WrVPQ==","iv":"r45OGKe0VfIJdxLL","data":"K765FYe5LD1CZg4hCz+qT9dODCJrE9pCNT0kYf87VQQ="};
+  const WORD = {"n":600000,"salt":"UXwmOLpamIcnW295BgZnSw==","iv":"ltLyCxF8Aajt+EGj","data":"lYhxcOd0xKP6SVBZ7uRvmjYNwlOA03tydhG5B9c7BmQ="};
   /* A browser plays no sound before the first press on the page. Who typed the code word has pressed; who comes back has not, so the menu waits for one press: its music starts with it. */
   let pressed = false, onPress = null; for (const n of ['keyup', 'click']) addEventListener(n, () => { pressed = true; onPress?.(); }, true);
   /* Ctrl is her dodge and W walks: in a normal tab Ctrl + W closes the page before the game hears of it. Only full screen with the keys locked gives them to the game (Chrome, Edge), so the first press opens full screen. Esc stays the pause key, holding Esc leaves full screen, the next click goes back; SETTINGS > windowed = stays a window, then the browser asks before a running game closes. Never lock everything: Alt + Tab must stay the player's. */
@@ -79,6 +79,7 @@ h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:ins
   const inner = () => { let w = document.getElementById('g')?.contentWindow; try { w = w.document.getElementById('map')?.contentWindow || w; } catch { /* no game yet */ } return w; };
   let freed = 0, gone = false;
   window.seoulloKey = (e, w) => {
+    ctrl(e);
     if (KNOWS && e.code === 'Escape' && document.fullscreenElement) { e.preventDefault(); if (e.isTrusted && performance.now() - freed < 200) e.stopImmediatePropagation(); return; }      // the browser has just freed the mouse for this same Esc: the menu is open already
     if (LOCKS || KNOWS || !gone || !e.isTrusted || e.repeat || e.code === 'Escape' || /^F\d+$/.test(e.code)) return; gone = false; window.seoulloAgain(); if (w.document.pointerLockElement || w.GAME?.input?.blocked?.() !== false) return; w.document.getElementById('c')?.requestPointerLock?.()?.catch?.(() => 0); };      // called by game.js before it takes the key
   const watched = new WeakSet(), watch = w => { if (!w || watched.has(w.document)) return; watched.add(w.document); w.document.addEventListener('pointerlockchange', () => { if (!w.document.pointerLockElement) freed = performance.now(); }); };
@@ -86,7 +87,10 @@ h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:ins
     if (KNOWS || document.fullscreenElement || !want || !document.hasFocus()) return; const w = inner(); if (!w) return;
     setTimeout(() => { if (performance.now() - freed > 700) for (const t of ['keydown', 'keyup']) w.document.body.dispatchEvent(new w.KeyboardEvent(t, { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true })); }, 150);      // the mouse was caught: the game has already taken its loss as Esc
     gone = true; }); }
-  addEventListener('beforeunload', e => { try { if (document.getElementById('g')?.contentDocument.getElementById('map')) { e.preventDefault(); e.returnValue = ''; } } catch { /* no game yet */ } });
+  /* Closing (Alt + F4, the X, F5) never asks: the browser's question stood unseen behind the full screen and the game hung (the user, 12-29 17:5x); the game saves itself on the way out (game.js, pagehide). Only Ctrl + W, a slip while she dodges with Ctrl, is asked, and then in a window where the question is seen. */
+  let held = false; const ctrl = e => { held = e.ctrlKey && !e.altKey; }, eared = new WeakSet(), ear = w => { if (!w || eared.has(w.document)) return; eared.add(w.document); for (const n of ['keydown', 'keyup']) w.addEventListener(n, ctrl, true); w.addEventListener('blur', () => setTimeout(() => { held = false; }, 500)); };      // held = Ctrl is down right now, however slow the PC is
+  ear(window); setInterval(() => { try { ear(inner()); } catch { /* it loads */ } }, 500);
+  addEventListener('beforeunload', e => { try { if (held && document.getElementById('g')?.contentDocument.getElementById('map')) { want = false; inner()?.document.exitPointerLock?.(); document.exitPointerLock?.(); if (document.fullscreenElement) document.exitFullscreen().catch(() => 0); e.preventDefault(); e.returnValue = ''; } } catch { /* no game yet */ } });
   /* An old link carries the key behind the # (#<key> or #<key>/<anything>). It is kept and taken out of the address bar before anything else happens. */
   const link = location.hash.slice(1).split('/')[0];
   addEventListener('hashchange', () => location.reload());
