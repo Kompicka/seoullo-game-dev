@@ -12,6 +12,20 @@ addEventListener('message', e => e.waitUntil((async () => {
   await clients.claim(); e.ports[0]?.postMessage('ok');      // claim again: after a forced reload the page has no worker
 })()));
 
+/* A request that gets no byte for QUIET is tried again, TRIES times in all, then given up and said. The total time has no limit: the clock is the last byte of ANY
+   download (one line carries them all, and a server may send them one after the other), so a slow line is never thrown out. The game hears every piece (web/game/game.js). */
+const QUIET = 20e3, TRIES = 4; let heard = 0, voice = null; try { voice = new BroadcastChannel('seoullo-bytes'); } catch { /* an old browser */ }
+async function pull(url) {
+  for (let n = 1; ; n++) {
+    const cut = new AbortController(), from = Date.now(), watch = setInterval(() => { if (Date.now() - Math.max(from, heard) > QUIET) cut.abort(); }, 500);
+    try {
+      const r = await fetch(url, { cache: 'no-store', signal: cut.signal }); if (!r.ok) { const e = new Error('bundle ' + r.status); e.status = r.status; throw e; }
+      const rd = r.body.getReader(), parts = []; for (;;) { const { done, value } = await rd.read(); if (done) break; heard = Date.now(); parts.push(value); voice?.postMessage({ got: value.length }); }
+      return await new Blob(parts).arrayBuffer();
+    } catch (e) { if ((e.status && e.status < 500) || n >= TRIES) throw e; await new Promise(ok => setTimeout(ok, n * 1000)); }
+    finally { clearInterval(watch); }
+  }
+}
 async function unlock(key, buf, z) {
   const u = new Uint8Array(buf), raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.subarray(0, 12) }, key, u.subarray(12));
   return new Uint8Array(z ? await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : raw);
@@ -29,8 +43,8 @@ function read() {
 }
 /* a new version was published while this page was open: the old bundle is gone, the new list says where the file is now */
 async function renew() {
-  const r = await fetch(HOME + 'd/list.bin?' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('list ' + r.status);
-  await (await caches.open(STATE)).put(HOME + '__list', r); state = null;
+  const buf = await pull(HOME + 'd/list.bin?' + Date.now());
+  await (await caches.open(STATE)).put(HOME + '__list', new Response(buf)); state = null;
 }
 async function bundle(S, i) {
   const [name, , z] = S.list.bundles[i]; let o = open.get(name);
@@ -40,8 +54,7 @@ async function bundle(S, i) {
     const at = HOME + 'd/' + name + '.bin', c = await caches.open(DATA); let r = await c.match(at), buf;
     if (r) buf = await r.arrayBuffer();
     else {
-      r = await fetch(at, { cache: 'no-store' }); if (!r.ok) { const e = new Error('bundle ' + r.status); e.gone = r.status === 404; throw e; }
-      buf = await r.arrayBuffer(); c.put(at, new Response(buf)).catch(() => {});      // a full store only means: loaded again next time
+      buf = await pull(at).catch(e => { e.gone = e.status === 404; throw e; }); c.put(at, new Response(buf)).catch(() => {});      // a full store only means: loaded again next time
     }
     const plain = await unlock(S.key, buf, z).catch(async e => { await c.delete(at); throw e; });
     o.size = plain.length; kept += o.size;
@@ -60,7 +73,7 @@ async function file(path) {
 async function answer(req) {
   let path = decodeURIComponent(new URL(req.url).pathname.slice(new URL(PLAY).pathname.length)).replace(/^~[0-9a-f]+\//, ''); if (!path || path.endsWith('/')) path += 'index.html';
   let b;
-  try { b = await file(path); } catch (e) { return new Response('not loaded: ' + e.message, { status: 503 }); }
+  try { b = await file(path); } catch (e) { voice?.postMessage({ lost: path }); return new Response('not loaded: ' + e.message, { status: 503 }); }
   if (!b) return new Response('not here', { status: 404 });
   const head = { 'Content-Type': TYPE[path.split('.').pop().toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' };
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
