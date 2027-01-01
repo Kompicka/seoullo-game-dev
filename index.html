@@ -56,7 +56,7 @@ h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:ins
 <script>
 (async () => {
   const $ = s => document.querySelector(s), say = t => { $('#l').hidden = false; $('#f').hidden = true; $('#m').textContent = t; $('#b').style.display = 'none'; };
-  const WORD = {"n":600000,"salt":"arEhQwSfVkwI/aEirw28mg==","iv":"u4vU4TQVS8MOBokp","data":"AJknPgjdF06OezPUn6bnIuPZv7Ab3Vgz/lGY3BIEvtM="};
+  const WORD = {"n":600000,"salt":"mgKoG0tP2qw4p28CMCLtkA==","iv":"994JoIti5+43Qqul","data":"Sz1rZp3Otyhy/C+Ek0d/dZfqgiJstSleSL5324dnf1o="};
   /* A browser plays no sound before the first press on the page. Who typed the code word has pressed; who comes back has not, so the menu waits for one press: its music starts with it. */
   let pressed = false, onPress = null; for (const n of ['keyup', 'click']) addEventListener(n, () => { pressed = true; onPress?.(); }, true);
   /* Ctrl is her dodge and W walks: in a normal tab Ctrl + W closes the page before the game hears of it. Only full screen with the keys locked gives them to the game (Chrome, Edge), so the first press opens full screen. Esc stays the pause key, holding Esc leaves full screen, the next click goes back; SETTINGS > windowed = stays a window, then the browser asks before a running game closes. Never lock everything: Alt + Tab must stay the player's. */
@@ -104,15 +104,16 @@ h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:ins
     if (link) { await put('link', link); history.replaceState(null, '', location.pathname + location.search); }
     if (!navigator.serviceWorker || !window.caches || !window.crypto?.subtle || !window.DecompressionStream) throw new Error('old browser');
   } catch (e) { console.warn(e); return say('Please open this in a current Chrome, Edge or Firefox, not in a private window.'); }
-  /* A request that gets no byte for QUIET is tried again, TRIES times in all; then the page says so. The total time has no limit: the clock is the last byte of ANY download, so a slow line is never thrown out. */
-  const QUIET = 20e3, TRIES = 4; let heard = 0;
+  /* A file that gets no byte for QUIET is asked for again, TRIES times in all; then the page says so, with TRY AGAIN. The total time has no limit: a file that has begun and falls silent is stalled; one not yet begun may wait in the server's queue while others still come. */
+  const QUIET = 10e3, TRIES = 3; let heard = 0;
+  const failed = () => { say('Could not download the game.'); const b = document.createElement('span'); b.className = 'again'; b.textContent = 'TRY AGAIN'; b.onclick = () => location.reload(); $('#m').append(document.createElement('br'), b); addEventListener('keydown', e => { if (e.code === 'Enter' && !e.repeat) location.reload(); }); };
   const pull = async (url, on, tries = TRIES) => {
     for (let n = 1; ; n++) {
-      const cut = new AbortController(), from = Date.now(), watch = setInterval(() => { if (Date.now() - Math.max(from, heard) > QUIET) cut.abort(); }, 500); let had = 0;
+      const cut = new AbortController(), from = Date.now(); let last = 0, had = 0; const watch = setInterval(() => { const now = Date.now(); if (last ? now - last > QUIET : now - Math.max(from, heard) > QUIET || now - from > 6 * QUIET) cut.abort(); }, 500);
       try {
         const res = await fetch(url, { cache: 'no-store', signal: cut.signal }); if (!res.ok) { const e = new Error('net ' + res.status); e.status = res.status; throw e; }
-        const rd = res.body.getReader(), parts = [];
-        for (;;) { const { done, value } = await rd.read(); if (done) break; heard = Date.now(); parts.push(value); had += value.length; on?.(value.length); }
+        last = Date.now(); const rd = res.body.getReader(), parts = [];
+        for (;;) { const { done, value } = await rd.read(); if (done) break; last = heard = Date.now(); parts.push(value); had += value.length; on?.(value.length); }
         return await new Blob(parts).arrayBuffer();
       } catch (e) { on?.(-had); if ((e.status && e.status < 500) || n >= tries) throw e; console.warn('tried again: ' + e); await new Promise(ok => setTimeout(ok, n * 1000)); }
       finally { clearInterval(watch); }
@@ -176,7 +177,7 @@ h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:ins
       let there = false; try { there = !!f.contentWindow.GAME; } catch { /* another page */ } if (!there) { f.onload = null; let n = 0; try { n = +sessionStorage.getItem('seoullo_again') || 0; sessionStorage.setItem('seoullo_again', n + 1); } catch { n = 9; } if (n < 2) return location.reload(); f.remove(); return say('The game did not open. Please close this tab and open the link again.'); }
       try { sessionStorage.removeItem('seoullo_again'); } catch { /* no store */ } f.onload = null; pressed = false; $('#b').style.display = 'none'; $('#m').textContent = LOCKS || KNOWS || F11() || !want ? 'CLICK OR PRESS ANY KEY' : 'CLICK OR PRESS ANY KEY \u00b7 F11 = FULL SCREEN'; $('#m').className = 'go'; $('#w').style.cursor = 'pointer'; onPress = () => { onPress = null; window.seoulloAgain(); show(); }; }; f.style.visibility = 'hidden'; f.src = 'play/~' + [...u.subarray(0, 6)].map(x => x.toString(16).padStart(2, '0')).join('') + '/index.html'; document.body.append(f);
     addEventListener('focus', () => { if (!document.getElementById('w')) f.contentWindow.focus(); });
-  } catch (e) { console.warn(e); say('Could not download the game. Please reload the page.'); }
+  } catch (e) { console.warn(e); failed(); }
 })();
 </script>
 </body>

@@ -8,23 +8,62 @@ const open = new Map();                                      // bundle name -> {
 addEventListener('install', () => skipWaiting());
 addEventListener('activate', e => e.waitUntil(clients.claim()));
 addEventListener('message', e => e.waitUntil((async () => {
-  if (e.data === 'fresh') state = null;                      // the loader has stored a new list
+  if (e.data === 'fresh') { state = null; street = null; }                      // the loader has stored a new list
+  if (e.data?.ahead) { await clients.claim(); return ahead(e.data.ahead.map, e.data.ahead.files); }
   await clients.claim(); e.ports[0]?.postMessage('ok');      // claim again: after a forced reload the page has no worker
 })()));
 
-/* A request that gets no byte for QUIET is tried again, TRIES times in all, then given up and said. The total time has no limit: the clock is the last byte of ANY
-   download (one line carries them all, and a server may send them one after the other), so a slow line is never thrown out. The game hears every piece (web/game/game.js). */
-const QUIET = 20e3, TRIES = 4; let heard = 0, voice = null; try { voice = new BroadcastChannel('seoullo-bytes'); } catch { /* an old browser */ }
-async function pull(url) {
+/* A file that gets no byte for QUIET is asked for again, TRIES times in all, then given up and said (TRY AGAIN, web/game/game.js). The total time has no limit, so a slow line is never thrown out:
+   a file that has begun and then falls silent is stalled; one that has not begun yet may only stand in the server's queue behind the others, so it waits while anything else still comes in. */
+const QUIET = 10e3, TRIES = 3; let heard = 0, voice = null; try { voice = new BroadcastChannel('seoullo-bytes'); } catch { /* an old browser */ }
+async function pull(url, on) {
   for (let n = 1; ; n++) {
-    const cut = new AbortController(), from = Date.now(), watch = setInterval(() => { if (Date.now() - Math.max(from, heard) > QUIET) cut.abort(); }, 500);
+    const cut = new AbortController(), from = Date.now(); let last = 0, had = 0;
+    const watch = setInterval(() => { const now = Date.now(); if (last ? now - last > QUIET : now - Math.max(from, heard) > QUIET || now - from > 6 * QUIET) cut.abort(); }, 500);
     try {
       const r = await fetch(url, { cache: 'no-store', signal: cut.signal }); if (!r.ok) { const e = new Error('bundle ' + r.status); e.status = r.status; throw e; }
-      const rd = r.body.getReader(), parts = []; for (;;) { const { done, value } = await rd.read(); if (done) break; heard = Date.now(); parts.push(value); voice?.postMessage({ got: value.length }); }
+      last = Date.now();
+      const rd = r.body.getReader(), parts = []; for (;;) { const { done, value } = await rd.read(); if (done) break; last = heard = Date.now(); parts.push(value); had += value.length; on?.(value.length); voice?.postMessage({ got: value.length }); }
       return await new Blob(parts).arrayBuffer();
-    } catch (e) { if ((e.status && e.status < 500) || n >= TRIES) throw e; await new Promise(ok => setTimeout(ok, n * 1000)); }
+    } catch (e) { on?.(-had); if ((e.status && e.status < 500) || n >= TRIES) throw e; await new Promise(ok => setTimeout(ok, n * 1000)); }
     finally { clearInterval(watch); }
   }
+}
+/* a bundle on its way is on its way once: the street fetched ahead and the file the game asks for meet here */
+const coming = new Map();                                    // name -> { p, got }
+function fetched(name) {
+  let o = coming.get(name); if (o) return o.p;
+  o = { got: 0 }; coming.set(name, o); const at = HOME + 'd/' + name + '.bin';
+  o.p = pull(at, n => { o.got += n; tell(); }).then(async buf => {
+    await (await caches.open(DATA)).put(at, new Response(buf)).catch(() => {});      // a full store only means: loaded again next time
+    street?.done.add(name); return buf;
+  }).finally(() => { coming.delete(name); tell(); });
+  return o.p;
+}
+/* THE STREET AHEAD (web/game/game.js asks: {ahead: {map, files}}): its bundles come one after the other while the menu stands, and every screen hears how far it is:
+   {street: {map, have, need}} in bytes over the line, counting only what was not in the store when the download of this street began (all there = no word at all). */
+let street = null, told = 0, later = 0;
+function tell(now) {
+  if (!street) return; if (!now && Date.now() - told < 250) { later ||= setTimeout(() => { later = 0; tell(true); }, 260); return; }
+  told = Date.now(); let have = 0, need = 0;
+  for (const [name, size] of street.fresh) { need += size; have += street.done.has(name) ? size : Math.min(size, coming.get(name)?.got || 0); }
+  const word = have + '/' + need; if (need && (word !== street.word || now)) voice?.postMessage({ street: { map: street.map, have, need } }); street.word = word;
+}
+async function ahead(map, files) {
+  if (street?.map === map && street.run) { tell(true); return street.run; }
+  let S; try { S = await read(); } catch { return; }
+  const c = await caches.open(DATA), state = await caches.open(STATE), list = [...new Set(files.map(f => S.list.files[f]?.[0]).filter(i => i !== undefined))].map(i => S.list.bundles[i]);
+  const done = new Set(); for (const [name] of list) if (await c.match(HOME + 'd/' + name + '.bin')) done.add(name);
+  /* what was missing when it began is kept in the store: a worker the browser stopped in between goes on counting the same */
+  const key = HOME + '__street_' + map, kept = await state.match(key).then(r => r?.json()).catch(() => null), names = kept?.some(n => !done.has(n) && list.some(b => b[0] === n)) ? new Set(kept) : new Set(list.filter(b => !done.has(b[0])).map(b => b[0]));
+  const me = street = { map, list, done, fresh: list.filter(b => names.has(b[0])), word: '', run: null };
+  if (names.size) await state.put(key, new Response(JSON.stringify([...names]))).catch(() => {});
+  me.run = (async () => {
+    tell(true);
+    for (const [name] of list) { if (street !== me) return; if (!me.done.has(name)) { await fetched(name); me.done.add(name); } tell(); }
+    tell(true); await state.delete(key);
+  })().catch(() => { me.run = null; });      // a line that broke: the next ask goes on where it stopped; the player is told only when the game itself needs the file
+  return me.run;
 }
 async function unlock(key, buf, z) {
   const u = new Uint8Array(buf), raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.subarray(0, 12) }, key, u.subarray(12));
@@ -43,7 +82,7 @@ function read() {
 }
 /* a new version was published while this page was open: the old bundle is gone, the new list says where the file is now */
 async function renew() {
-  const buf = await pull(HOME + 'd/list.bin?' + Date.now());
+  const buf = await pull(HOME + 'd/list.bin?' + Date.now()); street = null;
   await (await caches.open(STATE)).put(HOME + '__list', new Response(buf)); state = null;
 }
 async function bundle(S, i) {
@@ -54,7 +93,7 @@ async function bundle(S, i) {
     const at = HOME + 'd/' + name + '.bin', c = await caches.open(DATA); let r = await c.match(at), buf;
     if (r) buf = await r.arrayBuffer();
     else {
-      buf = await pull(at).catch(e => { e.gone = e.status === 404; throw e; }); c.put(at, new Response(buf)).catch(() => {});      // a full store only means: loaded again next time
+      buf = await fetched(name).catch(e => { e.gone = e.status === 404; throw e; });
     }
     const plain = await unlock(S.key, buf, z).catch(async e => { await c.delete(at); throw e; });
     o.size = plain.length; kept += o.size;
