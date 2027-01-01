@@ -56,7 +56,7 @@ h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:ins
 <script>
 (async () => {
   const $ = s => document.querySelector(s), say = t => { $('#l').hidden = false; $('#f').hidden = true; $('#m').textContent = t; $('#b').style.display = 'none'; };
-  const WORD = {"n":600000,"salt":"ej9ceS2eJwReyo+6w1N7Rg==","iv":"lUNOMyOwyfRn/YOK","data":"6puVkkDeLKVF0Z8tJEOiE79FryOb1UMvvEbLp1KXkUc="};
+  const WORD = {"n":600000,"salt":"4v/4SzMJf2T8pUIfBfApMw==","iv":"uRqL3qlDp9fJw2VC","data":"PGgMzP0YAQQhFsEctVNvzbBj5cUIa0h64kQ1R/mwwTs="};
   /* A browser plays no sound before the first press on the page. Who typed the code word has pressed; who comes back has not, so the menu waits for one press: its music starts with it. */
   let pressed = false, onPress = null; for (const n of ['keyup', 'click']) addEventListener(n, () => { pressed = true; onPress?.(); }, true);
   /* Ctrl is her dodge and W walks: in a normal tab Ctrl + W closes the page before the game hears of it. Only full screen with the keys locked gives them to the game (Chrome, Edge), so the first press opens full screen. Esc stays the pause key, holding Esc leaves full screen, the next click goes back; SETTINGS > windowed = stays a window, then the browser asks before a running game closes. Never lock everything: Alt + Tab must stay the player's. */
