@@ -13,19 +13,20 @@ addEventListener('message', e => e.waitUntil((async () => {
   await clients.claim(); e.ports[0]?.postMessage('ok');      // claim again: after a forced reload the page has no worker
 })()));
 
-/* A file that gets no byte for QUIET is asked for again, TRIES times in all, then given up and said (TRY AGAIN, web/game/game.js). The total time has no limit, so a slow line is never thrown out:
-   a file that has begun and then falls silent is stalled; one that has not begun yet may only stand in the server's queue behind the others, so it waits while anything else still comes in. */
-const QUIET = 10e3, TRIES = 3; let heard = 0, voice = null; try { voice = new BroadcastChannel('seoullo-bytes'); } catch { /* an old browser */ }
+/* Only silence of the whole line counts: when NO file at all has brought a byte for QUIET, an unfinished one is asked for again, TRIES times in all, then given up and said (TRY AGAIN, web/game/game.js).
+   A waiting file has no time limit: the real host sends many files over one connection, one after another, so on a slow line one may wait minutes for its turn, begun or not. */
+const QUIET = 20e3, TRIES = 3; let heard = 0, voice = null; try { voice = new BroadcastChannel('seoullo-bytes'); } catch { /* an old browser */ }
 async function pull(url, on) {
+  const since = Date.now();
   for (let n = 1; ; n++) {
     const cut = new AbortController(), from = Date.now(); let last = 0, had = 0;
-    const watch = setInterval(() => { const now = Date.now(); if (last ? now - last > QUIET : now - Math.max(from, heard) > QUIET || now - from > 6 * QUIET) cut.abort(); }, 500);
+    const watch = setInterval(() => { if (Date.now() - Math.max(from, last, heard) > QUIET) cut.abort(); }, 500);
     try {
       const r = await fetch(url, { cache: 'no-store', signal: cut.signal }); if (!r.ok) { const e = new Error('bundle ' + r.status); e.status = r.status; throw e; }
       last = Date.now();
       const rd = r.body.getReader(), parts = []; for (;;) { const { done, value } = await rd.read(); if (done) break; last = heard = Date.now(); parts.push(value); had += value.length; on?.(value.length); voice?.postMessage({ got: value.length }); }
       return await new Blob(parts).arrayBuffer();
-    } catch (e) { on?.(-had); if ((e.status && e.status < 500) || n >= TRIES) throw e; await new Promise(ok => setTimeout(ok, n * 1000)); }
+    } catch (e) { on?.(-had); if ((e.status && e.status < 500) || (n >= TRIES && Date.now() - Math.max(since, heard) > QUIET)) throw e; await new Promise(ok => setTimeout(ok, Math.min(n, 5) * 1000)); }      // a short break of the line (errors at once) is also given QUIET to come back
     finally { clearInterval(watch); }
   }
 }
@@ -111,10 +112,13 @@ async function file(path) {
 }
 async function answer(req) {
   let path = decodeURIComponent(new URL(req.url).pathname.slice(new URL(PLAY).pathname.length)).replace(/^~[0-9a-f]+\//, ''); if (!path || path.endsWith('/')) path += 'index.html';
+  const type = TYPE[path.split('.').pop().toLowerCase()] || 'application/octet-stream';
   let b;
-  try { b = await file(path); } catch (e) { voice?.postMessage({ lost: path }); return new Response('not loaded: ' + e.message, { status: 503 }); }
+  try {      /* only asked whether it is there (sys/boss_body.js asks for every boss): the list knows, not a byte of the pack is fetched */
+    if (req.method === 'HEAD') { const f = (await read()).list.files[path]; return new Response(null, { status: f ? 200 : 404, headers: f ? { 'Content-Type': type, 'Content-Length': f[2] } : {} }); }
+    b = await file(path); } catch (e) { voice?.postMessage({ lost: path }); return new Response('not loaded: ' + e.message, { status: 503 }); }
   if (!b) return new Response('not here', { status: 404 });
-  const head = { 'Content-Type': TYPE[path.split('.').pop().toLowerCase()] || 'application/octet-stream', 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' };
+  const head = { 'Content-Type': type, 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' };
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
   if (m && (m[1] || m[2])) {
     const n = b.length, from = m[1] ? +m[1] : Math.max(0, n - +m[2]), to = m[1] && m[2] ? Math.min(+m[2], n - 1) : n - 1;
@@ -123,6 +127,6 @@ async function answer(req) {
     return new Response(b.slice(from, to + 1), { status: 206, headers: head });
   }
   head['Content-Length'] = b.length;
-  return new Response(req.method === 'HEAD' ? null : b.slice(), { headers: head });
+  return new Response(b.slice(), { headers: head });
 }
 addEventListener('fetch', e => { if (e.request.url.startsWith(PLAY) && /^(GET|HEAD)$/.test(e.request.method)) e.respondWith(answer(e.request)); });

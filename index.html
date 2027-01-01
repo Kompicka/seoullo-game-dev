@@ -56,7 +56,7 @@ h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:ins
 <script>
 (async () => {
   const $ = s => document.querySelector(s), say = t => { $('#l').hidden = false; $('#f').hidden = true; $('#m').textContent = t; $('#b').style.display = 'none'; };
-  const WORD = {"n":600000,"salt":"xaptohAeyZRiZW6h4BaPqg==","iv":"JawYYEHz9N1xBBkk","data":"hTf+a4LOsUJfcI6E4CvLHrtH8iEMBpHuwQn0WXAUZow="};
+  const WORD = {"n":600000,"salt":"XXpE8FLxkksFkp6blA7cBA==","iv":"Q6MAxHD8OB1wz42C","data":"A6wNPWPUHLkdiu9NlnIZiuy71OM20j720gFoE4MSmvI="};
   /* A browser plays no sound before the first press on the page. Who typed the code word has pressed; who comes back has not, so the menu waits for one press: its music starts with it. */
   let pressed = false, onPress = null; for (const n of ['keyup', 'click']) addEventListener(n, () => { pressed = true; onPress?.(); }, true);
   /* Ctrl is her dodge and W walks: in a normal tab Ctrl + W closes the page before the game hears of it. Only full screen with the keys locked gives them to the game (Chrome, Edge), so the first press opens full screen. Esc stays the pause key, holding Esc leaves full screen, the next click goes back; SETTINGS > windowed = stays a window, then the browser asks before a running game closes. Never lock everything: Alt + Tab must stay the player's. */
@@ -105,17 +105,18 @@ h1{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:ins
     if (!navigator.serviceWorker || !window.caches || !window.crypto?.subtle || !window.DecompressionStream) throw new Error('old browser');
   } catch (e) { console.warn(e); return say('Please open this in a current Chrome, Edge or Firefox, not in a private window.'); }
   /* A file that gets no byte for QUIET is asked for again, TRIES times in all; then the page says so, with TRY AGAIN. The total time has no limit: a file that has begun and falls silent is stalled; one not yet begun may wait in the server's queue while others still come. */
-  const QUIET = 10e3, TRIES = 3; let heard = 0;
+  const QUIET = 20e3, TRIES = 3; let heard = 0;
   const failed = () => { say('Could not download the game.'); const b = document.createElement('span'); b.className = 'again'; b.textContent = 'TRY AGAIN'; b.onclick = () => location.reload(); $('#m').append(document.createElement('br'), b); addEventListener('keydown', e => { if (e.code === 'Enter' && !e.repeat) location.reload(); }); };
   const pull = async (url, on, tries = TRIES) => {
+    const since = Date.now();
     for (let n = 1; ; n++) {
-      const cut = new AbortController(), from = Date.now(); let last = 0, had = 0; const watch = setInterval(() => { const now = Date.now(); if (last ? now - last > QUIET : now - Math.max(from, heard) > QUIET || now - from > 6 * QUIET) cut.abort(); }, 500);
+      const cut = new AbortController(), from = Date.now(); let last = 0, had = 0; const watch = setInterval(() => { const now = Date.now(); if (now - Math.max(from, last, heard) > QUIET) cut.abort(); }, 500);
       try {
         const res = await fetch(url, { cache: 'no-store', signal: cut.signal }); if (!res.ok) { const e = new Error('net ' + res.status); e.status = res.status; throw e; }
         last = Date.now(); const rd = res.body.getReader(), parts = [];
         for (;;) { const { done, value } = await rd.read(); if (done) break; last = heard = Date.now(); parts.push(value); had += value.length; on?.(value.length); }
         return await new Blob(parts).arrayBuffer();
-      } catch (e) { on?.(-had); if ((e.status && e.status < 500) || n >= tries) throw e; console.warn('tried again: ' + e); await new Promise(ok => setTimeout(ok, n * 1000)); }
+      } catch (e) { on?.(-had); if ((e.status && e.status < 500) || (n >= tries && (tries === 1 || Date.now() - Math.max(since, heard) > QUIET))) throw e; console.warn('tried again: ' + e); await new Promise(ok => setTimeout(ok, Math.min(n, 5) * 1000)); }
       finally { clearInterval(watch); }
     }
   };
